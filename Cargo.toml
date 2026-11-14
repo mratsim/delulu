@@ -5,7 +5,14 @@ license = "AGPL-3.0"
 
 [workspace]
 members = [
-    "delulu-apps/*",
+    "delulu-apps/all-mcp",
+    "delulu-apps/mcpify",
+    "delulu-apps/paper-search-arxiv",
+    "delulu-apps/paper-search-iacr",
+    "delulu-apps/paper-search-pubmed",
+    "delulu-apps/travel-search",
+    "delulu-apps/webfetch",
+    "delulu-apps/websearch",
     "delulu-internals/rate-limited-crawler",
     "delulu-internals/mcp-server-helper",
     "delulu-internals/paper-search-test-utils",
