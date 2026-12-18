@@ -244,7 +244,9 @@ mod tests {
     fn tool_input_schemas_have_object_root_type() {
         for tool in PubmedMcpServer::tool_router().list_all() {
             assert_eq!(
-                tool.input_schema.get("type").and_then(|value| value.as_str()),
+                tool.input_schema
+                    .get("type")
+                    .and_then(|value| value.as_str()),
                 Some("object"),
                 "tool '{}' inputSchema must have root type object: {:?}",
                 tool.name,

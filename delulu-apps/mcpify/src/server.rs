@@ -151,10 +151,12 @@ impl McpifyServer {
                         // ProxyResponse only contains bool + Option<String> + Option<Value>,
                         // all trivially serializable — unwrap is safe here.
                         let json_str = serde_json::to_string(&result).unwrap();
-                        Ok(CallToolResult::success(vec![rmcp::model::ContentBlock::text(
-                            json_str,
-                        )])
-                        .into())
+                        Ok(
+                            CallToolResult::success(vec![rmcp::model::ContentBlock::text(
+                                json_str,
+                            )])
+                            .into(),
+                        )
                     } else {
                         let msg = result
                             .error

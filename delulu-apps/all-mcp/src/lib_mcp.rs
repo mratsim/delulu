@@ -180,8 +180,8 @@ fn parse_url(s: &str) -> Result<String, String> {
 use delulu_mcp_server_helper::rmcp::RoleServer;
 use delulu_mcp_server_helper::rmcp::handler::server::ServerHandler;
 use delulu_mcp_server_helper::rmcp::model::{
-    CallToolRequestParams, CallToolResponse, ErrorData, ListToolsResult,
-    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, ErrorData, ListToolsResult, PaginatedRequestParams,
+    ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
 };
 use delulu_mcp_server_helper::rmcp::service::RequestContext;
 use delulu_paper_search_arxiv::{ArxivClient, ArxivMcpServer};
@@ -330,12 +330,8 @@ impl AllServer {
 
 impl ServerHandler for AllServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(
-            ServerCapabilities::builder()
-                .enable_tools()
-                .build(),
-        )
-        .with_protocol_version(ProtocolVersion::V_2025_03_26)
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_protocol_version(ProtocolVersion::V_2025_03_26)
     }
 
     fn list_tools(
