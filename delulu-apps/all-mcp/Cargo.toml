@@ -27,7 +27,7 @@ mcp = [
 [dependencies]
 clap = { version = "4", features = ["derive"], optional = true }
 url = { version = "2", optional = true }
-rmcp = { version = "0.13", features = ["server", "macros"], optional = true }
+rmcp = { version = "3.16", features = ["server", "macros"], optional = true }
 delulu-mcp-server-helper = { path = "../../delulu-internals/mcp-server-helper", optional = true }
 delulu-rate-limited-crawler = { path = "../../delulu-internals/rate-limited-crawler" }
 tracing = { version = "0.1", optional = true }

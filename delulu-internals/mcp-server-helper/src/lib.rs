@@ -133,8 +133,8 @@ async fn wait_for_shutdown_signal() -> &'static str {
 /// shutdown), non-zero if the serve-loop task or an outbound send task
 /// terminated abnormally (rmcp reports these as `QuitReason::JoinError` or
 /// `Err(JoinError)` from `waiting()`). Note: panics inside individual tool
-/// handlers run in detached tokio tasks and never surface here (rmcp
-/// 0.13.0) — they cannot change the exit code.
+/// handlers run in detached tokio tasks and never surface here under
+/// rmcp 3.16. They cannot change the exit code.
 ///
 /// This function does not return on the post-handshake paths: it terminates
 /// the process explicitly to work around tokio's blocking-pool stdin read
@@ -166,8 +166,8 @@ where
                 // A crashed serve loop or outbound send task is NOT a clean
                 // disconnect: exit non-zero so supervisors (systemd
                 // Restart=on-failure, container healthchecks) can react.
-                // (Panics inside individual tool handlers run in detached
-                // tokio tasks and never surface here — rmcp 0.13.0.)
+                // Panics inside individual tool handlers run in detached
+                // tokio tasks and never surface here under rmcp 3.16.
                 tracing::error!("Serve task terminated abnormally: {e}");
             } else {
                 tracing::info!("Client disconnected (stdin closed). Shutting down...");
@@ -231,10 +231,9 @@ where
         .context("Invalid host:port")?;
     tracing::info!("Starting MCP server over HTTP on {}", addr);
     let session_manager = Arc::new(LocalSessionManager::default());
-    let config = StreamableHttpServerConfig {
-        stateful_mode: true,
-        ..Default::default()
-    };
+    let config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(true)
+        .disable_allowed_hosts();
     let service = StreamableHttpService::new(move || Ok(server.clone()), session_manager, config);
     let app = axum::Router::new().nest_service("/mcp", service);
     let listener = tokio::net::TcpListener::bind(addr)
@@ -283,7 +282,7 @@ macro_rules! impl_server_handler {
         impl $crate::rmcp::handler::server::ServerHandler for $ty {
             fn list_tools(
                 &self,
-                _request: Option<$crate::rmcp::model::PaginatedRequestParam>,
+                _request: Option<$crate::rmcp::model::PaginatedRequestParams>,
                 _context: $crate::rmcp::service::RequestContext<$crate::rmcp::RoleServer>,
             ) -> impl std::future::Future<
                 Output = std::result::Result<
@@ -305,11 +304,11 @@ macro_rules! impl_server_handler {
 
             fn call_tool(
                 &self,
-                request: $crate::rmcp::model::CallToolRequestParam,
+                request: $crate::rmcp::model::CallToolRequestParams,
                 context: $crate::rmcp::service::RequestContext<$crate::rmcp::RoleServer>,
             ) -> impl std::future::Future<
                 Output = std::result::Result<
-                    $crate::rmcp::model::CallToolResult,
+                    $crate::rmcp::model::CallToolResponse,
                     $crate::rmcp::ErrorData,
                 >,
             > + Send
@@ -326,16 +325,13 @@ macro_rules! impl_server_handler {
                 })
             }
 
-            fn get_info(&self) -> $crate::rmcp::model::ServerInfo {
-                $crate::rmcp::model::ServerInfo {
-                    protocol_version: $crate::rmcp::model::ProtocolVersion::V_2025_03_26,
-                    capabilities: $crate::rmcp::model::ServerCapabilities {
-                        tools: Some($crate::rmcp::model::ToolsCapability::default()),
-                        ..Default::default()
-                    },
-                    server_info: $crate::rmcp::model::Implementation::from_build_env(),
-                    instructions: None,
-                }
+            fn get_info(&self) -> $crate::rmcp::model::ServerConfig {
+                $crate::rmcp::model::ServerConfig::new(
+                    $crate::rmcp::model::ServerCapabilities::builder()
+                        .enable_tools()
+                        .build(),
+                )
+                .with_protocol_version($crate::rmcp::model::ProtocolVersion::V_2025_03_26)
             }
         }
     };
@@ -399,6 +395,7 @@ fn exit_code_for(reason: &Result<QuitReason, tokio::task::JoinError>) -> i32 {
     match reason {
         Ok(QuitReason::Closed) | Ok(QuitReason::Cancelled) => 0,
         Ok(QuitReason::JoinError(_)) | Err(_) => 1,
+        _ => 1,
     }
 }
 

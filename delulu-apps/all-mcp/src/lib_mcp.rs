@@ -180,8 +180,8 @@ fn parse_url(s: &str) -> Result<String, String> {
 use delulu_mcp_server_helper::rmcp::RoleServer;
 use delulu_mcp_server_helper::rmcp::handler::server::ServerHandler;
 use delulu_mcp_server_helper::rmcp::model::{
-    CallToolRequestParam, CallToolResult, ErrorData, Implementation, ListToolsResult,
-    PaginatedRequestParam, ProtocolVersion, ServerCapabilities, ServerInfo, Tool, ToolsCapability,
+    CallToolRequestParams, CallToolResponse, ErrorData, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
 };
 use delulu_mcp_server_helper::rmcp::service::RequestContext;
 use delulu_paper_search_arxiv::{ArxivClient, ArxivMcpServer};
@@ -304,16 +304,12 @@ impl AllServer {
             let orig = inner_tools.iter().find(|t| t.name.as_ref() == *inner_name);
             match orig {
                 Some(tool) => {
-                    let out = if *route_name == *inner_name {
-                        tool.clone()
-                    } else {
+                    let mut out = tool.clone();
+                    if *route_name != *inner_name {
                         // The 3 colliding `get_paper` tools are renamed; the
                         // description and input schema are kept byte-identical.
-                        Tool {
-                            name: Cow::Owned((*route_name).to_string()),
-                            ..tool.clone()
-                        }
-                    };
+                        out.name = Cow::Owned((*route_name).to_string());
+                    }
                     emitted.push(out);
                 }
                 None => {
@@ -333,21 +329,18 @@ impl AllServer {
 }
 
 impl ServerHandler for AllServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo {
-            protocol_version: ProtocolVersion::V_2025_03_26,
-            capabilities: ServerCapabilities {
-                tools: Some(ToolsCapability::default()),
-                ..Default::default()
-            },
-            server_info: Implementation::from_build_env(),
-            instructions: None,
-        }
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .build(),
+        )
+        .with_protocol_version(ProtocolVersion::V_2025_03_26)
     }
 
     fn list_tools(
         &self,
-        _request: Option<PaginatedRequestParam>,
+        _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
         Box::pin(async move {
@@ -358,9 +351,9 @@ impl ServerHandler for AllServer {
 
     fn call_tool(
         &self,
-        request: CallToolRequestParam,
+        request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
-    ) -> impl Future<Output = Result<CallToolResult, ErrorData>> + Send + '_ {
+    ) -> impl Future<Output = Result<CallToolResponse, ErrorData>> + Send + '_ {
         // Read the all-mcp tool name off the request (NOT request.params).
         let all_name = request.name.as_ref().to_string();
         tracing::debug!(tool = %all_name, "call_tool dispatch");
@@ -387,15 +380,10 @@ impl ServerHandler for AllServer {
             // For the renamed tools (all paper tools), rewrite the name to the
             // inner tool name; for the self-named tools forward the original
             // request untouched.
-            let forward = if needs_rename {
-                CallToolRequestParam {
-                    name: Cow::Owned(inner_name.to_string()),
-                    arguments: request.arguments.clone(),
-                    task: request.task.clone(),
-                }
-            } else {
-                request
-            };
+            let mut forward = request;
+            if needs_rename {
+                forward.name = Cow::Owned(inner_name.to_string());
+            }
 
             match server_id {
                 ServerId::Webfetch => self.webfetch.call_tool(forward, context).await,

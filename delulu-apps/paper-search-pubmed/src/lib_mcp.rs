@@ -66,6 +66,10 @@ pub struct FindRelatedInput {
     pub ids: String,
 }
 
+/// Input parameters for getting PubMed database information.
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct GetDatabaseInfoInput {}
+
 /// Input parameters for matching a citation.
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct MatchCitationInput {
@@ -186,7 +190,7 @@ impl PubmedMcpServer {
     )]
     async fn get_database_info(
         &self,
-        _params: Parameters<Option<serde_json::Value>>,
+        _params: Parameters<GetDatabaseInfoInput>,
     ) -> Result<String, String> {
         let info = self
             .client
@@ -231,3 +235,21 @@ impl PubmedMcpServer {
 }
 
 impl_server_handler!(PubmedMcpServer);
+
+#[cfg(test)]
+mod tests {
+    use super::PubmedMcpServer;
+
+    #[test]
+    fn tool_input_schemas_have_object_root_type() {
+        for tool in PubmedMcpServer::tool_router().list_all() {
+            assert_eq!(
+                tool.input_schema.get("type").and_then(|value| value.as_str()),
+                Some("object"),
+                "tool '{}' inputSchema must have root type object: {:?}",
+                tool.name,
+                tool.input_schema
+            );
+        }
+    }
+}

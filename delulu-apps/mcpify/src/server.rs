@@ -4,7 +4,7 @@ use anyhow::Result;
 use futures::FutureExt;
 use rmcp::handler::server::ServerHandler;
 use rmcp::handler::server::tool::{DynCallToolHandler, ToolCallContext};
-use rmcp::model::{CallToolRequestParam, CallToolResult, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, Tool};
 use rmcp::service::RequestContext;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -151,9 +151,10 @@ impl McpifyServer {
                         // ProxyResponse only contains bool + Option<String> + Option<Value>,
                         // all trivially serializable — unwrap is safe here.
                         let json_str = serde_json::to_string(&result).unwrap();
-                        Ok(CallToolResult::success(vec![rmcp::model::Content::text(
+                        Ok(CallToolResult::success(vec![rmcp::model::ContentBlock::text(
                             json_str,
-                        )]))
+                        )])
+                        .into())
                     } else {
                         let msg = result
                             .error
@@ -315,7 +316,7 @@ fn param_schema_to_json_schema(schema: &crate::openapi::ParameterSchema) -> Valu
 impl ServerHandler for McpifyServer {
     fn list_tools(
         &self,
-        _request: Option<rmcp::model::PaginatedRequestParam>,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
         _context: RequestContext<rmcp::RoleServer>,
     ) -> impl Future<Output = Result<rmcp::model::ListToolsResult, rmcp::ErrorData>> + Send + '_
     {
@@ -326,9 +327,9 @@ impl ServerHandler for McpifyServer {
 
     fn call_tool(
         &self,
-        request: CallToolRequestParam,
+        request: CallToolRequestParams,
         context: RequestContext<rmcp::RoleServer>,
-    ) -> impl Future<Output = Result<CallToolResult, rmcp::ErrorData>> + Send + '_ {
+    ) -> impl Future<Output = Result<CallToolResponse, rmcp::ErrorData>> + Send + '_ {
         let name = request.name.to_string();
 
         async move {
@@ -342,15 +343,12 @@ impl ServerHandler for McpifyServer {
         }
     }
 
-    fn get_info(&self) -> rmcp::model::ServerInfo {
-        rmcp::model::ServerInfo {
-            protocol_version: rmcp::model::ProtocolVersion::V_2025_03_26,
-            capabilities: rmcp::model::ServerCapabilities {
-                tools: Some(rmcp::model::ToolsCapability::default()),
-                ..Default::default()
-            },
-            server_info: rmcp::model::Implementation::from_build_env(),
-            instructions: None,
-        }
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        rmcp::model::ServerConfig::new(
+            rmcp::model::ServerCapabilities::builder()
+                .enable_tools()
+                .build(),
+        )
+        .with_protocol_version(rmcp::model::ProtocolVersion::V_2025_03_26)
     }
 }

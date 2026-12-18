@@ -36,7 +36,7 @@ term_size = "0.3"
 urlencoding = "2"
 delulu-mcp-server-helper = { path = "../../delulu-internals/mcp-server-helper", optional = true }
 schemars = { version = "1.0", features = ["derive"], optional = true }
-rmcp = { version = "0.13", features = ["server", "macros"], optional = true }
+rmcp = { version = "3.16", features = ["server", "macros"], optional = true }
 
 [build-dependencies]
 prost-build = "0.13"
