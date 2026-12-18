@@ -107,10 +107,9 @@ async fn main() -> Result<()> {
                 addr
             );
             let session_manager = Arc::new(LocalSessionManager::default());
-            let config = StreamableHttpServerConfig {
-                stateful_mode: false,
-                ..Default::default()
-            };
+            let config = StreamableHttpServerConfig::default()
+                .with_legacy_session_mode(false)
+                .disable_allowed_hosts();
             let server = Arc::new(server);
             let service =
                 StreamableHttpService::new(move || Ok(server.clone()), session_manager, config);
