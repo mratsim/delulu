@@ -459,6 +459,7 @@ impl Engine for DuckDuckGoEngine {
         continuation: Option<&dyn Continuation>,
     ) -> Result<SearchResponse, WebsearchError> {
         crate::parsers::validate_query(query)?;
+        crate::parsers::parse_country(params.country.as_deref())?;
         // TODO side-effect to push to main: Instant::now() timing (logs only)
         let start = Instant::now();
         let max_results = crate::parsers::parse_max_results(params.max_results)?;
@@ -642,20 +643,24 @@ fn build_cookie_header(params: &SearchParams) -> String {
     )
 }
 
-/// Unwrap a `uddg=` redirect link, or pass through an absolute http(s) URL.
+/// Unwrap a DuckDuckGo `uddg=` redirect, or pass through an absolute http(s) URL.
 fn unwrap_ddg_redirect(href: &str) -> Option<String> {
-    let target = if let Some(i) = href.find("uddg=") {
-        let raw = href[i + 5..]
-            .split(['&', '#'])
-            .next()
-            .unwrap_or("")
-            .replace('+', " ");
-        urlencoding::decode(&raw).ok()?.into_owned()
+    let input = if href.starts_with("//") {
+        format!("https:{href}")
+    } else if href.starts_with('/') {
+        format!("https://duckduckgo.com{href}")
     } else {
         href.to_string()
     };
-    let parsed = url::Url::parse(&target).ok()?;
-    matches!(parsed.scheme(), "http" | "https").then_some(target)
+    let parsed = url::Url::parse(&input).ok()?;
+    let host = parsed.host_str()?;
+    if (host == "duckduckgo.com" || host.ends_with(".duckduckgo.com"))
+        && let Some((_, target)) = parsed.query_pairs().find(|(k, _)| k == "uddg")
+    {
+        let target_url = url::Url::parse(&target).ok()?;
+        return matches!(target_url.scheme(), "http" | "https").then_some(target.into_owned());
+    }
+    matches!(parsed.scheme(), "http" | "https").then_some(input)
 }
 
 fn parse_html_response(
@@ -711,7 +716,9 @@ fn parse_html_response(
                     .join(" ")
             })
         };
-        let title = text(&title_sel).unwrap_or_default();
+        let Some(title) = text(&title_sel).filter(|t| !t.is_empty()) else {
+            continue;
+        };
         let snippet = text(&snippet_sel).filter(|s| !s.is_empty());
         results.push(SearchResult {
             title,
