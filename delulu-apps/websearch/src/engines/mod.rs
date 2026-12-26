@@ -86,6 +86,7 @@ pub fn create_default_registry() -> EngineRegistry {
         .with_max_resp_size(5 * 1024 * 1024)
         .with_timeout(std::time::Duration::from_secs(10))
         .with_http2()
+        .with_bucket_aliases(vec!["duckduckgo.com".to_string()])
         .build()
         .expect("Failed to build DuckDuckGo crawler");
     registry.register(

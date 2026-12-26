@@ -145,36 +145,57 @@ impl DuckDuckGoEngine {
 
     /// Build the initial search URL with query parameters.
     pub fn build_search_url(query: &str, params: &SearchParams) -> String {
-        let mut url = format!("https://duckduckgo.com/?q={}", urlencoding::encode(query));
+        let query_pairs = build_query_params(query, params);
+        format!(
+            "https://duckduckgo.com/?{}",
+            encode_query_params(&query_pairs)
+        )
+    }
 
-        // Country parameter (kl)
-        match params.country.as_deref() {
-            Some("all") | None => url.push_str("&kl=wt-wt"),
-            Some(country) => {
-                url.push_str("&kl=");
-                url.push_str(&urlencoding::encode(country));
-            }
+    fn build_html_search_url(query: &str, params: &SearchParams) -> String {
+        let query_pairs = build_query_params(query, params);
+        format!(
+            "https://html.duckduckgo.com/html/?{}",
+            encode_query_params(&query_pairs)
+        )
+    }
+
+    fn is_djs_unavailable(err: &WebsearchError) -> bool {
+        matches!(err, WebsearchError::AccessDenied)
+            || matches!(err, WebsearchError::ParseFailed { parser, .. } if matches!(*parser, "duckduckgo_deep_preload" | "duckduckgo_djs"))
+            || matches!(err, WebsearchError::MissingField { field, .. } if *field == "href")
+    }
+
+    async fn fetch_html_fallback(
+        &self,
+        query: &str,
+        params: &SearchParams,
+        max_results: usize,
+    ) -> Result<SearchResponse, WebsearchError> {
+        let resp = self
+            .crawler
+            .get(Self::build_html_search_url(query, params))
+            .merge_with_headers(vec![
+                ("Accept-Language".into(), "en-US,en;q=0.9".into()),
+                ("Referer".into(), "https://html.duckduckgo.com/".into()),
+            ])
+            .send()
+            .await?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(WebsearchError::HttpStatus {
+                code: status,
+                engine: "duckduckgo",
+            });
         }
-
-        // Safesearch parameter (kp)
-        if let Some(ref safesearch) = params.safesearch {
-            let kp = match safesearch.as_str() {
-                "strict" => "1",
-                "moderate" => "-1",
-                "off" => "-2",
-                _ => "-1", // default moderate
-            };
-            url.push_str("&kp=");
-            url.push_str(kp);
-        }
-
-        // Time range parameter (df)
-        if let Some(ref time_range) = params.time_range {
-            url.push_str("&df=");
-            url.push_str(&urlencoding::encode(time_range));
-        }
-
-        url
+        let body = resp.text().await.map_err(|e| WebsearchError::ParseFailed {
+            parser: "duckduckgo_response_body",
+            source: Box::new(e),
+        })?;
+        Ok(SearchResponse {
+            results: parse_html_response(&body, max_results)?,
+            continuation: None,
+        })
     }
 
     /// Build the d.js URL from the `deep_preload_link` href extracted from the
@@ -438,6 +459,7 @@ impl Engine for DuckDuckGoEngine {
         continuation: Option<&dyn Continuation>,
     ) -> Result<SearchResponse, WebsearchError> {
         crate::parsers::validate_query(query)?;
+        crate::parsers::parse_country(params.country.as_deref())?;
         // TODO side-effect to push to main: Instant::now() timing (logs only)
         let start = Instant::now();
         let max_results = crate::parsers::parse_max_results(params.max_results)?;
@@ -454,6 +476,9 @@ impl Engine for DuckDuckGoEngine {
                 let response = self.crawler.get(&search_url)
                     .merge_with_headers(vec![
                         ("Accept".into(), "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8".into()),
+                        ("Accept-Language".into(), "en-US,en;q=0.9".into()),
+                        ("Referer".into(), "https://duckduckgo.com/".into()),
+                        ("Cookie".into(), build_cookie_header(&params)),
                         ("DNT".into(), "1".into()),
                         ("Sec-GPC".into(), "1".into()),
                         ("Upgrade-Insecure-Requests".into(), "1".into()),
@@ -505,7 +530,8 @@ impl Engine for DuckDuckGoEngine {
                             "DuckDuckGo: parse failure, first 2KB of response: {}",
                             sanitize_for_log(&body[..end])
                         );
-                        return Err(e);
+                        warn!("DuckDuckGo: d.js path failed ({e}); falling back to html endpoint");
+                        return self.fetch_html_fallback(query, &params, max_results).await;
                     }
                 };
 
@@ -539,7 +565,14 @@ impl Engine for DuckDuckGoEngine {
             }
         }
 
-        let (results, n_token) = self.fetch_and_parse_djs(&djs_url, max_results).await?;
+        let (results, n_token) = match self.fetch_and_parse_djs(&djs_url, max_results).await {
+            Ok(r) => r,
+            Err(e) if continuation.is_none() && Self::is_djs_unavailable(&e) => {
+                warn!("DuckDuckGo: d.js path failed ({e}); falling back to html endpoint");
+                return self.fetch_html_fallback(query, &params, max_results).await;
+            }
+            Err(e) => return Err(e),
+        };
 
         let djs_duration = djs_start.elapsed();
         debug!("DuckDuckGo: d.js status=200, duration={:?}", djs_duration);
@@ -561,6 +594,140 @@ impl Engine for DuckDuckGoEngine {
             continuation,
         })
     }
+}
+
+fn build_query_params(query: &str, params: &SearchParams) -> Vec<(String, String)> {
+    let mut query_pairs = vec![("q".to_string(), query.to_string())];
+    let kl = match params.country.as_deref() {
+        Some(c) if c != "all" => c,
+        _ => "wt-wt",
+    };
+    query_pairs.push(("kl".to_string(), kl.to_string()));
+    if let Some(s) = params.safesearch.as_deref() {
+        query_pairs.push((
+            "kp".to_string(),
+            match s {
+                "strict" => "1",
+                "off" => "-2",
+                _ => "-1",
+            }
+            .to_string(),
+        ));
+    }
+    if let Some(df) = params.time_range.as_deref() {
+        query_pairs.push(("df".to_string(), df.to_string()));
+    }
+    query_pairs
+}
+
+fn encode_query_params(query_pairs: &[(String, String)]) -> String {
+    query_pairs
+        .iter()
+        .map(|(n, v)| format!("{}={}", urlencoding::encode(n), urlencoding::encode(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn build_cookie_header(params: &SearchParams) -> String {
+    let query_pairs = build_query_params("", params);
+    let get = |k: &str| {
+        query_pairs
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+    };
+    let kl = get("kl").unwrap_or("wt-wt");
+    format!(
+        "ah=wt-wt; bj=1; dcm=3; dcs=1; l={kl}; p={}",
+        get("kp").unwrap_or("-1")
+    )
+}
+
+/// Unwrap a DuckDuckGo `uddg=` redirect, or pass through an absolute http(s) URL.
+fn unwrap_ddg_redirect(href: &str) -> Option<String> {
+    let input = if href.starts_with("//") {
+        format!("https:{href}")
+    } else if href.starts_with('/') {
+        format!("https://duckduckgo.com{href}")
+    } else {
+        href.to_string()
+    };
+    let parsed = url::Url::parse(&input).ok()?;
+    let host = parsed.host_str()?;
+    if (host == "duckduckgo.com" || host.ends_with(".duckduckgo.com"))
+        && let Some((_, target)) = parsed.query_pairs().find(|(k, _)| k == "uddg")
+    {
+        let target_url = url::Url::parse(&target).ok()?;
+        return matches!(target_url.scheme(), "http" | "https").then_some(target.into_owned());
+    }
+    matches!(parsed.scheme(), "http" | "https").then_some(input)
+}
+
+fn parse_html_response(
+    html: &str,
+    max_results: usize,
+) -> Result<Vec<SearchResult>, WebsearchError> {
+    let document = Html::parse_document(html);
+    let sel = |s: &str| Selector::parse(s).expect("valid selector");
+    if document
+        .select(&sel("form#challenge-form"))
+        .next()
+        .is_some()
+    {
+        return Err(WebsearchError::AccessDenied);
+    }
+    let (result_sel, title_sel, link_sel, any_sel, snippet_sel) = (
+        sel("div.result"),
+        sel("h2"),
+        sel("a.result__a"),
+        sel("a"),
+        sel(".result__snippet"),
+    );
+    let mut results = Vec::new();
+    for row in document.select(&result_sel) {
+        if results.len() >= max_results {
+            break;
+        }
+        if row
+            .value()
+            .attr("class")
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .contains("result--ad")
+        {
+            continue;
+        }
+        let link = row
+            .select(&link_sel)
+            .next()
+            .or_else(|| row.select(&any_sel).next());
+        let Some(href) = link.and_then(|l| l.value().attr("href")) else {
+            continue;
+        };
+        let Some(url) = unwrap_ddg_redirect(href) else {
+            continue;
+        };
+        let text = |s: &Selector| {
+            row.select(s).next().map(|e| {
+                e.text()
+                    .collect::<String>()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+        };
+        let Some(title) = text(&title_sel).filter(|t| !t.is_empty()) else {
+            continue;
+        };
+        let snippet = text(&snippet_sel).filter(|s| !s.is_empty());
+        results.push(SearchResult {
+            title,
+            url,
+            snippet,
+            date: None,
+        });
+    }
+    Ok(results)
 }
 
 /// Extract JSON from a JavaScript string starting after `DDG.pageLayout.load('d',`.

@@ -883,3 +883,44 @@ async fn test_builder_short_timeout_actually_applied() {
 
     assert!(result.is_err(), "1s timeout should fire on a 3s server");
 }
+
+// ---------------------------------------------------------------------------
+// Bucket alias tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_resolve_bucket_key_collapses_host_family() {
+    let aliases = vec!["example.com".to_string()];
+    assert_eq!(resolve_bucket_key("example.com", &aliases), "example.com");
+    assert_eq!(
+        resolve_bucket_key("links.example.com", &aliases),
+        "example.com"
+    );
+    assert_eq!(
+        resolve_bucket_key("deep.sub.example.com", &aliases),
+        "example.com"
+    );
+}
+
+#[test]
+fn test_resolve_bucket_key_keeps_near_miss_hosts_separate() {
+    let aliases = vec!["example.com".to_string()];
+    assert_eq!(
+        resolve_bucket_key("evilexample.com", &aliases),
+        "evilexample.com"
+    );
+    assert_eq!(
+        resolve_bucket_key("example.com.evil.org", &aliases),
+        "example.com.evil.org"
+    );
+}
+
+#[test]
+fn test_resolve_bucket_key_without_aliases_is_unchanged() {
+    let aliases: Vec<String> = Vec::new();
+    assert_eq!(resolve_bucket_key("example.com", &aliases), "example.com");
+    assert_eq!(
+        resolve_bucket_key("links.example.com", &aliases),
+        "links.example.com"
+    );
+}
