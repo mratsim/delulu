@@ -23,6 +23,25 @@ use crate::error::CrawlerError;
 
 /// Maximum allowed URL length.
 const MAX_URL_LENGTH: usize = 2048;
+/// Resolve the rate-limit bucket key for a host, collapsing aliased host families.
+fn resolve_bucket_key<'a>(host: &'a str, aliases: &'a [String]) -> &'a str {
+    let host_lower = host.to_ascii_lowercase();
+    let normalized = host_lower.strip_suffix('.').unwrap_or(&host_lower);
+    for alias in aliases {
+        let alias_lower = alias.to_ascii_lowercase();
+        let normalized_alias = alias_lower.strip_suffix('.').unwrap_or(&alias_lower);
+        if !normalized_alias.is_empty()
+            && (normalized == normalized_alias
+                || normalized
+                    .strip_suffix(normalized_alias)
+                    .is_some_and(|p| p.ends_with('.')))
+        {
+            return alias.as_str();
+        }
+    }
+    host
+}
+
 /// A rate-limited HTTP client that gates requests per domain using GCRA.
 pub struct RateLimitedCrawler {
     client: wreq::Client,
@@ -30,6 +49,7 @@ pub struct RateLimitedCrawler {
     qps: u64,
     burst: u64,
     max_resp_size: Option<usize>,
+    bucket_aliases: Vec<String>,
 }
 
 impl RateLimitedCrawler {
@@ -51,9 +71,10 @@ impl RateLimitedCrawler {
         let domain = url.host_str().ok_or_else(|| CrawlerError::MissingDomain {
             url: url.as_str().to_string(),
         })?;
+        let key = resolve_bucket_key(domain, &self.bucket_aliases);
         Ok(self
             .domains
-            .get_or_insert_with(domain, || {
+            .get_or_insert_with(key, || {
                 Ok::<_, std::convert::Infallible>(Arc::new(DomainQueue::new(self.qps, self.burst)))
             })
             .expect("domain queue creation should not fail"))
@@ -164,6 +185,7 @@ pub struct CrawlerBuilder {
     burst: u64,
     max_domains: usize,
     max_resp_size: Option<usize>,
+    bucket_aliases: Vec<String>,
 }
 
 impl Default for CrawlerBuilder {
@@ -175,6 +197,7 @@ impl Default for CrawlerBuilder {
             burst: 1,
             max_domains: 128,
             max_resp_size: None,
+            bucket_aliases: Vec::new(),
         }
     }
 }
@@ -250,6 +273,17 @@ impl CrawlerBuilder {
         self.max_resp_size = Some(max);
         self
     }
+
+    /// Host suffixes that share one rate-limit bucket; empty aliases are dropped.
+    pub fn with_bucket_aliases(mut self, aliases: Vec<String>) -> Self {
+        self.bucket_aliases = aliases
+            .into_iter()
+            .map(|a| a.to_ascii_lowercase())
+            .filter(|a| !a.is_empty())
+            .collect();
+        self
+    }
+
     pub fn build(self) -> Result<RateLimitedCrawler, CrawlerError> {
         if self.qps == 0 {
             return Err(CrawlerError::QpsZero);
@@ -278,6 +312,7 @@ impl CrawlerBuilder {
             qps: self.qps,
             burst: self.burst,
             max_resp_size: self.max_resp_size,
+            bucket_aliases: self.bucket_aliases,
         })
     }
 }
