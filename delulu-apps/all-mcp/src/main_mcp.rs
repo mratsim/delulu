@@ -77,6 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .with_qps(args.config.qps as u64)
             .with_burst(args.config.burst as u64)
             .with_max_resp_size(args.config.max_resp_size_mb as usize * 1024 * 1024)
+            .with_bucket_aliases(vec!["duckduckgo.com".to_string()])
             .with_http2()
             .build()?,
     );
